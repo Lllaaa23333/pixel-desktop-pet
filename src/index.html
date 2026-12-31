@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>像素桌面宠物</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="stage" aria-label="Pixel Desktop Pet Stage"></div>
+
+  <!-- Vendor mascot runtime & core rig (untouched upstream GPL-3.0 sources) -->
+  <script src="../vendor/runtime/mascot-bond-core.js"></script>
+  <script src="../vendor/runtime/mascot-winter-decor.js"></script>
+  <script src="../vendor/clawd-mascot/rig/01-palettes-and-habitat.js"></script>
+  <script src="../vendor/clawd-mascot/rig/02-sprite-atlas.js"></script>
+  <script src="../vendor/clawd-mascot/rig/03-pixel-renderer.js"></script>
+  <script src="../vendor/clawd-mascot/rig/04-pose-and-physics.js"></script>
+  <script src="../vendor/clawd-mascot/rig/05-stage-dom-and-habitat.js"></script>
+  <script src="../vendor/clawd-mascot/rig/06-stage-layout-and-stack.js"></script>
+  <script src="../vendor/clawd-mascot/rig/07-stage-crabs-and-render.js"></script>
+  <script src="../vendor/clawd-mascot/rig/08-stage-theater-and-physics.js"></script>
+  <script src="../vendor/clawd-mascot/rig/09-stage-interaction-and-api.js"></script>
+
+  <!-- Desktop pet adapter: non-freeze blur, disable habitat prop/lights, unlock chroma cat -->
+  <script src="./rig-adapter.js"></script>
+
+  <!-- Rig entry -->
+  <script src="../vendor/dual-mascot-rig.js"></script>
+
+  <!-- Desktop pet controller & click-through hit testing -->
+  <script src="./renderer.js"></script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "pixel-desktop-pet",
+  "version": "1.0.0",
+  "description": "Windows transparent pixel desktop pet (Electron port) featuring 4 main mascots: Claude Clawd, Gemini Cat, GPT Dragon, and DeepSeek Whale.",
+  "license": "GPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Lllaaa23333/pixel-desktop-pet.git"
+  },
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "38.8.6"
+  },
+  "dependencies": {
+    "uiohook-napi": "^1.5.5"
+  }
+}

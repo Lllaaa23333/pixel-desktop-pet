@@ -1,0 +1,64 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#stage {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.ag-v2-mascot-actor {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 96px;
+  height: 84px;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  will-change: transform;
+  transition: transform 100ms linear;
+}
+
+.ag-v2-mascot-actor[data-direct="1"] {
+  transition: none;
+}
+
+.ag-v2-mascot-actor[data-dragging="1"] {
+  cursor: grabbing;
+}
+
+.ag-v2-mascot-canvas {
+  display: block;
+  width: 96px;
+  height: 84px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+}
+
+.ag-v2-chroma-fx {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  pointer-events: none;
+}
+
+/* Pure 4 main mascots: keep mini-pile and habitat prop completely hidden */
+.ag-v2-mini-pile,
+.ag-v2-habitat-prop {
+  display: none !important;
+  pointer-events: none !important;
+}
