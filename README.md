@@ -93,4 +93,5 @@ npm install --registry=https://registry.npmmirror.com
 
 ## 开源协议
 
-本项目遵循 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)**，完整声明与上游版权信息请查阅 [`LICENSE`](./LICENSE)、[`NOTICE`](./NOTICE) 和 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
+- **开源协议**：本项目遵循 **[GNU General Public License v3.0 (GPL-3.0-only)](./LICENSE)**，完整声明与上游版权信息请查阅 [`LICENSE`](./LICENSE)、[`NOTICE`](./NOTICE) 和 [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md)。
+- **协作开发**：Co-built with **Antigravity (Gemini)**。
