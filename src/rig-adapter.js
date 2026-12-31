@@ -74,6 +74,252 @@
     origStageLayout(S, B, A, R, P);
     // Since habitat prop is disabled, never hold actors in a right-edge habitat prop zone
     S.iHP = () => false;
+
+    // Replace upstream chroma spark spawning with a full-height, time-based rainbow trail:
+    //  - Fixes stacked Rainbow Cat falsely triggering `a.y < -3` mid-air sparks while resting on a tower.
+    //  - Fixes 60fps drag clumping (upstream maxLife=6 expired in 100ms & always used CHROMA_HEX[0] blue).
+    //  - Fixes 160px fxCanvas vertical clipping when dragging Rainbow Cat high in the 320px window.
+    if (typeof S.sCB === 'function' && S.host && S.doc) {
+      const CHROMA_HEX = Array.isArray(P.CHROMA_HEX) && P.CHROMA_HEX.length
+        ? P.CHROMA_HEX
+        : ['#4285F4', '#9B72CB', '#EA4335', '#FBBC04', '#5CC6FC'];
+      const PX = B.PX || 3;
+      const trailCanvas = S.doc.createElement('canvas');
+      trailCanvas.className = 'ag-v2-chroma-fx ag-v2-chroma-trail';
+      if (trailCanvas.style) {
+        Object.assign(trailCanvas.style, {
+          position: 'absolute',
+          left: '0',
+          bottom: '0',
+          pointerEvents: 'none',
+          zIndex: '22',
+          imageRendering: 'pixelated',
+          display: 'none',
+          width: '0px',
+          height: '0px',
+        });
+      }
+      S.host.appendChild(trailCanvas);
+
+      const sparks = [];
+      let rafId = 0;
+      let lastFrameMs = 0;
+      let colorIdx = 0;
+      let wasDragging = false;
+      let lastDragX = 0;
+      let lastDragY = 0;
+      let lastNonDragSpawnMs = 0;
+
+      const clearTrailCanvas = () => {
+        trailCanvas.width = 0;
+        trailCanvas.height = 0;
+        if (trailCanvas.style) {
+          trailCanvas.style.width = '0px';
+          trailCanvas.style.height = '0px';
+          trailCanvas.style.display = 'none';
+        }
+      };
+
+      const stepTrail = (now) => {
+        rafId = 0;
+        if (S.off || S.pk || !sparks.length) {
+          sparks.length = 0;
+          clearTrailCanvas();
+          return;
+        }
+        const dt = lastFrameMs ? Math.min(0.05, Math.max(0.004, (now - lastFrameMs) / 1000)) : 0.016;
+        lastFrameMs = now;
+
+        const wCss = Math.max(240, S.rSW());
+        const hCss = Math.max(200, S.host.clientHeight || 320);
+        const dpr = S.dpr || 1;
+        const tw = Math.round(wCss * dpr);
+        const th = Math.round(hCss * dpr);
+        if (trailCanvas.style?.display === 'none') trailCanvas.style.display = '';
+        if (trailCanvas.width !== tw || trailCanvas.height !== th) {
+          trailCanvas.width = tw;
+          trailCanvas.height = th;
+          if (trailCanvas.style) {
+            trailCanvas.style.width = `${wCss}px`;
+            trailCanvas.style.height = `${hCss}px`;
+          }
+        }
+        const ctx = trailCanvas._ctx || (trailCanvas._ctx = trailCanvas.getContext('2d'));
+        if (!ctx) {
+          sparks.length = 0;
+          clearTrailCanvas();
+          return;
+        }
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, wCss, hCss);
+        ctx.imageSmoothingEnabled = false;
+
+        for (let i = sparks.length - 1; i >= 0; i--) {
+          const sp = sparks[i];
+          sp.age += dt;
+          if (sp.age >= sp.maxAge) {
+            sparks.splice(i, 1);
+            continue;
+          }
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.vy += sp.g * dt;
+          const progress = sp.age / sp.maxAge;
+          const twinkleWhite = sp.twinkle && progress > 0.14 && progress < 0.28;
+          ctx.globalAlpha = progress > 0.72 ? Math.max(0.25, 1 - (progress - 0.72) / 0.28) : 1;
+          ctx.fillStyle = twinkleWhite ? '#FFFFFF' : sp.color;
+          const sz = progress > 0.78 ? Math.max(2, sp.size - 1) : sp.size;
+          const drawX = Math.round(sp.x / PX) * PX;
+          const drawY = Math.round((hCss - 8 + sp.y) / PX) * PX;
+          ctx.fillRect(drawX, drawY, sz, sz);
+        }
+        ctx.globalAlpha = 1;
+
+        if (sparks.length) {
+          rafId = S.rAF(stepTrail);
+        } else {
+          lastFrameMs = 0;
+          clearTrailCanvas();
+        }
+      };
+
+      const ensureLoop = () => {
+        if (!rafId && !S.off && !S.pk && sparks.length) {
+          lastFrameMs = B.nowMs();
+          rafId = S.rAF(stepTrail);
+        }
+      };
+
+      const pushSpark = (sp) => {
+        if (sparks.length >= 96) sparks.shift();
+        sparks.push(sp);
+      };
+
+      const nextRainbowColor = () => {
+        const c = CHROMA_HEX[colorIdx % CHROMA_HEX.length];
+        colorIdx = (colorIdx + 1) % CHROMA_HEX.length;
+        return c;
+      };
+
+      S.cln.push(() => {
+        sparks.length = 0;
+        if (rafId && typeof S.cAF === 'function') {
+          try { S.cAF(rafId); } catch {}
+        }
+        rafId = 0;
+        clearTrailCanvas();
+        S.rmN(trailCanvas);
+      });
+
+      S.sCB = function adaptedSpawnChromaBurst(cx, cy, count = 12, gentle = false) {
+        if (S.off || S.pk || S.rm) return;
+        const now = B.nowMs();
+
+        if (count === 1 && gentle === true) {
+          const cat = S.ac?.cat;
+          if (!cat) return;
+
+          // 1) Dragging: spawn evenly spaced multi-color rainbow trail behind cursor path
+          if (cat.dragging) {
+            if (!wasDragging) {
+              wasDragging = true;
+              lastDragX = cx;
+              lastDragY = cy;
+              return;
+            }
+            const dx = cx - lastDragX;
+            const dy = cy - lastDragY;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 10) return;
+
+            const ux = dx / dist;
+            const uy = dy / dist;
+            const steps = Math.min(5, Math.floor(dist / 10));
+            for (let k = 1; k <= steps; k++) {
+              const frac = k / steps;
+              const px = lastDragX + dx * frac - ux * 12 + (Math.random() - 0.5) * 10;
+              const py = lastDragY + dy * frac - uy * 6 - 4 + (Math.random() - 0.5) * 10;
+              pushSpark({
+                x: px,
+                y: py,
+                vx: -ux * (14 + Math.random() * 14) + (Math.random() - 0.5) * 10,
+                vy: -uy * (8 + Math.random() * 10) - 8 + (Math.random() - 0.5) * 8,
+                g: 36,
+                age: 0,
+                maxAge: 0.42 + Math.random() * 0.16,
+                color: nextRainbowColor(),
+                size: k % 2 === 0 ? 4 : 3,
+                twinkle: Math.random() < 0.35,
+              });
+            }
+            lastDragX = cx;
+            lastDragY = cy;
+            ensureLoop();
+            return;
+          }
+
+          wasDragging = false;
+
+          // 2) Stacked resting on another pet: suppress spurious sparks unless tower base moves
+          if (cat.stackedOn && !cat.leap) {
+            const root = typeof S.gTR === 'function' ? S.gTR(cat.id) : null;
+            const rootMoving = Boolean(
+              root &&
+                (root.dragging ||
+                  root.ballisticActive ||
+                  root.leap ||
+                  (root.y || 0) < -3 ||
+                  (root.overridePose === 'walk' && now < (root.overrideUntil || 0)))
+            );
+            if (!rootMoving) return;
+          }
+
+          // 3) Normal walk / leap / ballistic toss trail (throttled & rainbow-cycled)
+          if (now - lastNonDragSpawnMs < 85) return;
+          lastNonDragSpawnMs = now;
+          const dirX = cat.ballisticActive
+            ? Math.sign(cat.vx || 0)
+            : cat.overridePose === 'walk'
+              ? Math.sign(cat.patrolDir || 1)
+              : 0;
+          pushSpark({
+            x: cx - dirX * 10 + (Math.random() - 0.5) * 12,
+            y: cy - 4 - Math.random() * 8,
+            vx: -dirX * (16 + Math.random() * 12) + (Math.random() - 0.5) * 14,
+            vy: -16 - Math.random() * 14,
+            g: 42,
+            age: 0,
+            maxAge: 0.42 + Math.random() * 0.14,
+            color: nextRainbowColor(),
+            size: 3,
+            twinkle: Math.random() < 0.3,
+          });
+          ensureLoop();
+          return;
+        }
+
+        // Burst mode (awaken / rest / boost)
+        for (let i = 0; i < count; i++) {
+          const ang = gentle
+            ? -Math.PI * (0.2 + Math.random() * 0.6)
+            : (i / Math.max(1, count)) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+          const spd = gentle ? 26 + Math.random() * 28 : 55 + (i % 2) * 28 + Math.random() * 18;
+          pushSpark({
+            x: cx + (gentle ? (Math.random() - 0.5) * 14 : 0),
+            y: cy + (gentle ? -4 - Math.random() * 8 : 0),
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd - (gentle ? 18 : 24),
+            g: 75,
+            age: 0,
+            maxAge: gentle ? 0.55 : 0.8,
+            color: CHROMA_HEX[i % CHROMA_HEX.length],
+            size: gentle ? 3 : i % 3 === 0 ? 4 : 3,
+            twinkle: i % 3 === 1,
+          });
+        }
+        ensureLoop();
+      };
+    }
   };
 
   parts.stageInteract = function adaptedStageInteract(S, B, A, R, P) {
