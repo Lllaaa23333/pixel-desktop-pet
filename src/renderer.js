@@ -286,8 +286,8 @@
       a.y = 0;
     }
 
-    // Prefer Claude or current leader as tower base, keep base cleanly inside screen
-    const base = S.ac.clawd || mains[0];
+    // Prefer current primary working pet (camp leader) as tower base, keep base cleanly inside screen
+    const base = S.ld() || mains[0];
     const w = S.rSW();
     const { lo, hi } = S.eB(false, w, true);
     if (base.x < lo + 40 || base.x > hi - 40) {
@@ -382,10 +382,24 @@
     if (!S || S.off || isPaused || isAnyDragging() || !payload || typeof payload !== 'object') return;
     const kind = payload.kind;
     switch (kind) {
-      case 'type':
+      case 'type': {
         manualDoze = false;
         stage.onUserType('a');
+        // Ensure the chosen primary working pet (camp) pulls out the quill on normal typing too
+        const lead = S.wk?.()[0] || null;
+        if (lead && lead.kind !== 'clawd' && !lead.dragging && !lead.stackedOn) {
+          const now = performance.now();
+          if (S.ac.clawd) S.ac.clawd.typeWriteUntil = 0;
+          if (lead.overridePose === 'write' && now < lead.overrideUntil) {
+            lead.overrideUntil = now + 1200;
+            if (lead.sym === 'note') lead.symUntil = now + 1200;
+          } else {
+            lead.typeWriteUntil = now + 1200;
+            lead.typeWriteTick = S.t;
+          }
+        }
         break;
+      }
       case 'punct':
         manualDoze = false;
         stage.onUserType(payload.char === '?' ? '?' : '!');
@@ -447,6 +461,9 @@
           miniPileEnabled: false,
           winter: Boolean(payload.winter),
         };
+        if (typeof payload.camp === 'string' && payload.camp) {
+          nextState.camp = payload.camp;
+        }
         if (isPaused || !inputSenseEnabled) {
           nextState.streaming = false;
         }

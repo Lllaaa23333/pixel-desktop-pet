@@ -13,15 +13,17 @@ const WINDOW_HEIGHT = 320;
 const VALID_SCALES = [1, 1.25, 1.5];
 
 const PET_META = [
-  { id: 'clawd', specKey: 'c', label: 'Claude 小螃蟹', emoji: '🦀' },
-  { id: 'cat', specKey: 'k', label: 'Gemini 紫猫', emoji: '🐱' },
-  { id: 'dragon', specKey: 'd', label: 'GPT 银白小龙', emoji: '🐉' },
-  { id: 'whale', specKey: 'w', label: 'DeepSeek 蓝鲸', emoji: '🐳' },
+  { id: 'clawd', specKey: 'c', camp: 'claude', label: 'Claude 小螃蟹', emoji: '🦀' },
+  { id: 'cat', specKey: 'k', camp: 'gemini', label: 'Gemini 紫猫', emoji: '🐱' },
+  { id: 'dragon', specKey: 'd', camp: 'gpt', label: 'GPT 银白小龙', emoji: '🐉' },
+  { id: 'whale', specKey: 'w', camp: 'deepseek', label: 'DeepSeek 蓝鲸', emoji: '🐳' },
 ];
 const PET_META_BY_ID = Object.fromEntries(PET_META.map((p) => [p.id, p]));
+const PET_META_BY_CAMP = Object.fromEntries(PET_META.map((p) => [p.camp, p]));
 
 const DEFAULT_STATE = {
   pets: { clawd: true, cat: true, dragon: true, whale: true },
+  camp: 'claude',
   winter: false,
   scale: 1,
   paused: false,
@@ -44,6 +46,7 @@ function getSettingsPath() {
 function loadSettings() {
   const base = {
     pets: { ...DEFAULT_STATE.pets },
+    camp: DEFAULT_STATE.camp,
     winter: DEFAULT_STATE.winter,
     scale: DEFAULT_STATE.scale,
     paused: false,
@@ -58,6 +61,9 @@ function loadSettings() {
         for (const p of PET_META) {
           if (typeof parsed.pets[p.id] === 'boolean') base.pets[p.id] = parsed.pets[p.id];
         }
+      }
+      if (typeof parsed.camp === 'string' && PET_META_BY_CAMP[parsed.camp]) {
+        base.camp = parsed.camp;
       }
       if (typeof parsed.winter === 'boolean') base.winter = parsed.winter;
       if (VALID_SCALES.includes(Number(parsed.scale))) base.scale = Number(parsed.scale);
@@ -74,6 +80,7 @@ function saveSettings() {
   try {
     const toSave = {
       pets: state.pets,
+      camp: state.camp,
       winter: state.winter,
       scale: state.scale,
       chromaCat: state.chromaCat,
@@ -143,11 +150,27 @@ function applyScale() {
 function syncSettingsToRenderer() {
   sendToRenderer('apply-settings', {
     pets: { ...state.pets },
+    camp: state.camp,
     winter: state.winter,
     paused: state.paused,
     scale: state.scale,
     inputSense: state.inputSense,
   });
+}
+
+function setCamp(nextCamp) {
+  const meta = PET_META_BY_CAMP[nextCamp];
+  if (!meta) return;
+  state.camp = nextCamp;
+  // Auto-enable the chosen primary pet if it was toggled off
+  if (!state.pets[meta.id]) state.pets[meta.id] = true;
+  saveSettings();
+  if (state.paused) {
+    setPaused(false);
+  } else {
+    syncSettingsToRenderer();
+    refreshTrayMenu();
+  }
 }
 
 function syncInputMonitor() {
@@ -273,6 +296,11 @@ function buildMenuTemplate(targetActorId = null) {
         label: '👋 戳一戳互动',
         enabled: !state.paused,
         click: () => sendToRenderer('poke', { actorId: targetMeta.id }),
+      },
+      {
+        label: state.camp === targetMeta.camp ? '👑 当前已是主控桌宠' : '👑 设为当前主控桌宠',
+        enabled: !state.paused && state.camp !== targetMeta.camp,
+        click: () => setCamp(targetMeta.camp),
       }
     );
     if (targetMeta.id === 'cat') {
@@ -376,23 +404,35 @@ function buildMenuTemplate(targetActorId = null) {
     ],
   });
 
-  // 4 main pets individual switches
-  template.push({
-    label: '🐾 主宠开关（4 只主宠）',
-    submenu: [
-      ...PET_META.map((p) => ({
+  // Primary working pet (camp) & 4 main pets individual switches
+  const curCampMeta = PET_META_BY_CAMP[state.camp] || PET_META[0];
+  template.push(
+    {
+      label: `👑 主控桌宠 (${curCampMeta.label})`,
+      submenu: PET_META.map((p) => ({
         label: `${p.emoji} ${p.label}`,
-        type: 'checkbox',
-        checked: Boolean(state.pets[p.id]),
-        click: () => togglePet(p.id),
+        type: 'radio',
+        checked: state.camp === p.camp,
+        click: () => setCamp(p.camp),
       })),
-      { type: 'separator' },
-      {
-        label: '✨ 4 只全部出场',
-        click: () => enableAllPets(),
-      },
-    ],
-  });
+    },
+    {
+      label: '🐾 主宠开关（4 只主宠）',
+      submenu: [
+        ...PET_META.map((p) => ({
+          label: `${p.emoji} ${p.label}`,
+          type: 'checkbox',
+          checked: Boolean(state.pets[p.id]),
+          click: () => togglePet(p.id),
+        })),
+        { type: 'separator' },
+        {
+          label: '✨ 4 只全部出场',
+          click: () => enableAllPets(),
+        },
+      ],
+    }
+  );
 
   // Winter decor, input sensing & scale
   template.push(
