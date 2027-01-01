@@ -74,12 +74,13 @@
     const w = S.rSW();
     const { lo, hi } = S.eB(false, w, true);
     const span = Math.max(0, hi - lo);
-    const baseRight = Math.min(hi - 16, Math.max(lo, Math.round(w * 0.72)));
-    const gap = Math.min(82, Math.max(58, Math.floor(span / Math.max(1, mains.length + 1))));
+    const baseRight = Math.min(hi - 12, Math.max(lo, Math.round(w * 0.92)));
+    const gap = Math.min(76, Math.max(58, Math.floor(span / Math.max(1, mains.length + 1))));
     mains.forEach((a, idx) => {
       if (a.dragging || a.stackedOn) return;
       a.x = Math.max(lo, Math.min(hi, baseRight - idx * gap));
       a.y = 0;
+      a._desktopPetPlaced = true;
     });
     S.eGS();
     stage.stepTick(0);

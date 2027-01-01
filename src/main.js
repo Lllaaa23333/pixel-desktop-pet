@@ -707,6 +707,21 @@ if (!gotLock) {
             window.__desktopPetActions.handleInputReaction({ kind: 'copied' });
             window.__desktopPetActions.handleInputReaction({ kind: 'ripple', x: 500 });
 
+            // Verify S.rHP0 (triggered by walk/catRub/campSwitch) never teleports pets or interrupts poses
+            const internalS = document.getElementById('stage').__desktopPetStageInternal;
+            const testA = internalS.mA()[0];
+            const testB = internalS.mA()[1] || testA;
+            const savedAx = testA.x;
+            const targetLeftX = 180;
+            testA.x = targetLeftX;
+            internalS.sCl(testB, 'dragonFlame', 2500);
+            internalS.rHP0(true);
+            internalS.rHP0(false);
+            const noAutoTeleport = Math.abs(testA.x - targetLeftX) < 1 && testB.overridePose === 'dragonFlame';
+            testA.x = savedAx;
+            testB.overridePose = null;
+            testB.overrideUntil = 0;
+
             // Toggle winter & chroma cat
             const prevChroma = snap1.chromaResonance.active;
             st.setState({ winter: true });
@@ -728,6 +743,7 @@ if (!gotLock) {
               towerLen,
               towersAfterUnstack: snapUnstack.towers.length,
               streamingTriggered: snapStreamOn.actors.some(a => a.pose === 'write'),
+              noAutoTeleport,
               chromaToggled: snapChromaOn.chromaResonance.active !== prevChroma,
               canvasDraws: snapBlur.perf.canvasDraws
             };
@@ -753,6 +769,7 @@ if (!gotLock) {
           const ok =
             report.inputMonitorAvailable &&
             report.streamingTriggered &&
+            report.noAutoTeleport &&
             report.noTitleBar &&
             report.canRepositionResize &&
             report.bottomAligned &&

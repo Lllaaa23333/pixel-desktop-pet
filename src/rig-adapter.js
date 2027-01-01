@@ -75,6 +75,55 @@
     // Since habitat prop is disabled, never hold actors in a right-edge habitat prop zone
     S.iHP = () => false;
 
+    // Prevent upstream walk / catRub / campSwitch / roster toggle callbacks from
+    // teleporting already-placed pets back to the right edge or interrupting their poses.
+    // Only initial mount, explicit forceAll resets, or newly re-enabled pets assign positions.
+    if (typeof S.rHP0 === 'function') {
+      const origResetHome = S.rHP0;
+      S.rHP0 = function adaptedResetHome(animateWalk = false, forceAll = false) {
+        if (forceAll) {
+          origResetHome(animateWalk, true);
+          for (const id of S.ids) {
+            const a = S.ac[id];
+            if (a) a._desktopPetPlaced = true;
+          }
+          return;
+        }
+        const mains = S.mA();
+        if (!mains.length) return;
+        const { lo, hi } = S.eB(false, 0, true);
+        const needsPlacement = [];
+        for (const a of mains) {
+          if (!a || a.dragging || a.stackedOn) continue;
+          if (!a._desktopPetPlaced && a.lastDomX == null) {
+            needsPlacement.push(a);
+          } else {
+            a.x = B.clamp(a.x, lo, hi);
+            if (a.y > 0) a.y = 0;
+            a._desktopPetPlaced = true;
+          }
+        }
+        if (needsPlacement.length === mains.length) {
+          origResetHome(false, false);
+          for (const a of mains) a._desktopPetPlaced = true;
+          return;
+        }
+        if (needsPlacement.length > 0) {
+          const placed = mains.filter((a) => a._desktopPetPlaced && !needsPlacement.includes(a));
+          const anchorX = placed.length
+            ? placed[0].x
+            : Math.min(hi - 12, Math.max(lo, Math.round(S.rSW() * 0.92)));
+          needsPlacement.forEach((a, idx) => {
+            const candidate = anchorX - (idx + 1) * 68;
+            a.x = B.clamp(candidate >= lo ? candidate : anchorX + (idx + 1) * 68, lo, hi);
+            a.y = 0;
+            a._desktopPetPlaced = true;
+          });
+        }
+        S.eGS();
+      };
+    }
+
     // Replace upstream chroma spark spawning with a full-height, time-based rainbow trail:
     //  - Fixes stacked Rainbow Cat falsely triggering `a.y < -3` mid-air sparks while resting on a tower.
     //  - Fixes 60fps drag clumping (upstream maxLife=6 expired in 100ms & always used CHROMA_HEX[0] blue).
