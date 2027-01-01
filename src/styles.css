@@ -50,6 +50,10 @@ body {
   pointer-events: none;
 }
 
+.ag-v2-mascot-actor[data-codex-skin="1"] .ag-v2-mascot-canvas {
+  image-rendering: auto;
+}
+
 .ag-v2-chroma-fx {
   image-rendering: pixelated;
   image-rendering: crisp-edges;

@@ -145,11 +145,15 @@ function createInputMonitor(options = {}) {
     }
   }
 
-  function computeLocalCursorX(screenX) {
+  function computeLocalCursorPos(screenX, screenY) {
     const ctx = getWindowContext();
     const bx = ctx?.bounds?.x || 0;
+    const by = ctx?.bounds?.y || 0;
     const scale = Number(ctx?.scale) > 0 ? Number(ctx.scale) : 1;
-    return Math.round((screenX - bx) / scale);
+    return {
+      x: Math.round((screenX - bx) / scale),
+      y: Math.round((screenY - by) / scale),
+    };
   }
 
   function isCursorOverPetWindow(screenX, screenY) {
@@ -273,7 +277,7 @@ function createInputMonitor(options = {}) {
 
     if (!streamingActive && now - lastRippleEmitAt >= 4500) {
       lastRippleEmitAt = now;
-      emit('ripple', { x: computeLocalCursorX(sx) });
+      emit('ripple', computeLocalCursorPos(sx, sy));
     }
   }
 
@@ -312,7 +316,7 @@ function createInputMonitor(options = {}) {
           // Occasional glance on large cursor sweep across desktop
           if (!streamingActive && dist > 260 && now - lastRippleEmitAt >= 6500) {
             lastRippleEmitAt = now;
-            emit('ripple', { x: computeLocalCursorX(pt.x) });
+            emit('ripple', computeLocalCursorPos(pt.x, pt.y));
           }
         }
         lastCursorX = pt.x;

@@ -2,7 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, Menu, Tray, ipcMain, screen, nativeImage } = require('electron');
+const { pathToFileURL } = require('url');
+const { app, BrowserWindow, Menu, Tray, ipcMain, screen, nativeImage, shell } = require('electron');
 const { createInputMonitor } = require('./input-monitor');
 
 // Prevent Chromium from throttling timers / rAF when overlay window is unfocused
@@ -27,6 +28,7 @@ const DEFAULT_STATE = {
   paused: false,
   chromaCat: false,
   inputSense: true,
+  dragonSkin: 'codex-v2',
 };
 
 let mainWin = null;
@@ -35,7 +37,39 @@ let inputMonitor = null;
 let isQuitting = false;
 let isContextMenuOpen = false;
 let lastRendererIgnore = true;
+let customSkinReloadSeq = 0;
 let state = loadSettings();
+
+function getCustomPetDir(actorId = 'dragon') {
+  return path.join(__dirname, '..', 'assets', 'custom-pets', actorId);
+}
+
+function getCustomSkinInfo(actorId = 'dragon') {
+  const dir = getCustomPetDir(actorId);
+  for (const fname of ['spritesheet.webp', 'spritesheet.png']) {
+    const fp = path.join(dir, fname);
+    try {
+      const st = fs.statSync(fp);
+      if (st.isFile() && st.size > 0) {
+        let displayName = '二次元白龙娘';
+        try {
+          const meta = JSON.parse(fs.readFileSync(path.join(dir, 'pet.json'), 'utf8'));
+          if (meta && typeof meta.displayName === 'string' && meta.displayName.trim()) {
+            displayName = meta.displayName.trim();
+          }
+        } catch {}
+        return {
+          exists: true,
+          dir,
+          filePath: fp,
+          displayName,
+          url: `${pathToFileURL(fp).href}?v=${Math.round(st.mtimeMs)}_${customSkinReloadSeq}`,
+        };
+      }
+    } catch {}
+  }
+  return { exists: false, dir, filePath: null, displayName: '二次元白龙娘', url: null };
+}
 
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'pet-settings.json');
@@ -49,6 +83,7 @@ function loadSettings() {
     paused: false,
     chromaCat: false,
     inputSense: DEFAULT_STATE.inputSense,
+    dragonSkin: DEFAULT_STATE.dragonSkin,
   };
   try {
     const raw = fs.readFileSync(getSettingsPath(), 'utf8');
@@ -63,6 +98,9 @@ function loadSettings() {
       if (VALID_SCALES.includes(Number(parsed.scale))) base.scale = Number(parsed.scale);
       if (typeof parsed.chromaCat === 'boolean') base.chromaCat = parsed.chromaCat;
       if (typeof parsed.inputSense === 'boolean') base.inputSense = parsed.inputSense;
+      if (parsed.dragonSkin === 'pixel' || parsed.dragonSkin === 'codex-v2') {
+        base.dragonSkin = parsed.dragonSkin;
+      }
     }
   } catch {
     // Use defaults on first launch or unreadable config
@@ -78,6 +116,7 @@ function saveSettings() {
       scale: state.scale,
       chromaCat: state.chromaCat,
       inputSense: state.inputSense,
+      dragonSkin: state.dragonSkin,
     };
     fs.mkdirSync(path.dirname(getSettingsPath()), { recursive: true });
     fs.writeFileSync(getSettingsPath(), JSON.stringify(toSave, null, 2), 'utf8');
@@ -141,13 +180,46 @@ function applyScale() {
 }
 
 function syncSettingsToRenderer() {
+  const customDragon = getCustomSkinInfo('dragon');
+  const useCustomDragon = state.dragonSkin === 'codex-v2' && customDragon.exists;
   sendToRenderer('apply-settings', {
     pets: { ...state.pets },
     winter: state.winter,
     paused: state.paused,
     scale: state.scale,
     inputSense: state.inputSense,
+    dragonSkinUrl: useCustomDragon ? customDragon.url : null,
   });
+}
+
+function setDragonSkin(mode) {
+  if (mode !== 'pixel' && mode !== 'codex-v2') return;
+  const info = getCustomSkinInfo('dragon');
+  if (mode === 'codex-v2' && !info.exists) return;
+  state.dragonSkin = mode;
+  // Auto-enable dragon actor when user explicitly selects its skin so they see it immediately
+  if (!state.pets.dragon) state.pets.dragon = true;
+  saveSettings();
+  if (state.paused) {
+    setPaused(false);
+  } else {
+    syncSettingsToRenderer();
+    refreshTrayMenu();
+  }
+}
+
+function openCustomSkinFolder() {
+  const dir = getCustomPetDir('dragon');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    shell.openPath(dir);
+  } catch {}
+}
+
+function reloadCustomSkins() {
+  customSkinReloadSeq += 1;
+  syncSettingsToRenderer();
+  refreshTrayMenu();
 }
 
 function syncInputMonitor() {
@@ -394,8 +466,37 @@ function buildMenuTemplate(targetActorId = null) {
     ],
   });
 
-  // Winter decor, input sensing & scale
+  // Winter decor, custom dragon skin, input sensing & scale
+  const customDragonInfo = getCustomSkinInfo('dragon');
+  const isCustomDragonActive = state.dragonSkin === 'codex-v2' && customDragonInfo.exists;
   template.push(
+    {
+      label: `🐉 GPT 形象皮肤 (${isCustomDragonActive ? '白龙娘' : '像素小龙'})`,
+      submenu: [
+        {
+          label: `✨ 二次元白龙娘 / Codex V2 (${customDragonInfo.exists ? customDragonInfo.displayName : '未放入素材'})`,
+          type: 'radio',
+          checked: isCustomDragonActive,
+          enabled: customDragonInfo.exists,
+          click: () => setDragonSkin('codex-v2'),
+        },
+        {
+          label: '👾 像素银白小龙（原版）',
+          type: 'radio',
+          checked: !isCustomDragonActive,
+          click: () => setDragonSkin('pixel'),
+        },
+        { type: 'separator' },
+        {
+          label: '📂 打开自定义皮肤目录 (Codex V2)',
+          click: () => openCustomSkinFolder(),
+        },
+        {
+          label: '🔄 重新加载自定义皮肤',
+          click: () => reloadCustomSkins(),
+        },
+      ],
+    },
     {
       label: '⌨️ 键鼠互动感应（打字/复制/注视/挂机打盹）',
       type: 'checkbox',
@@ -634,6 +735,10 @@ if (!gotLock) {
           const restoredContent = mainWin.getContentBounds();
           const result = await mainWin.webContents.executeJavaScript(`(async () => {
             const st = window.__desktopPetStage;
+            const S = document.getElementById('stage').__desktopPetStageInternal;
+            // Give custom WebP spritesheet a moment to decode if enabled
+            await new Promise(r => setTimeout(r, 350));
+            const dragonSkin = S?.__codexSkin?.getActiveSkin('dragon') || null;
             const snap1 = st.getLayoutSnapshot();
             const habNodes = document.querySelectorAll('.ag-v2-habitat-prop').length;
             const habStyles = document.querySelectorAll('#ag-prism-habitat-light-css').length;
@@ -656,6 +761,28 @@ if (!gotLock) {
             window.__desktopPetActions.unstackAllTowers();
             await new Promise(r => setTimeout(r, 120));
             const snapUnstack = st.getLayoutSnapshot();
+
+            // Verify walking encounter actually fires (previously deadlocked by 50px separation vs 46px contactDist)
+            let walkEncounter = null;
+            if (S && S.ac.dragon && S.ac.cat) {
+              for (const a of S.mA()) {
+                a.stackedOn = null;
+                a.y = 0;
+                S.rEn(a);
+              }
+              S.ac.dragon.x = 600;
+              S.ac.cat.x = 652;
+              S.cd.clear();
+              S.du = 0;
+              S.sCl(S.ac.dragon, 'walk', 2000, { patrolDir: 1 });
+              st.stepTick(1);
+              walkEncounter = S.lIn?.type || null;
+              for (const a of S.mA()) {
+                a.stackedOn = null;
+                a.y = 0;
+                S.rEn(a);
+              }
+            }
 
             // Exercise global input-reaction pipeline (streaming, type, punct, send, copied, ripple)
             window.__desktopPetActions.handleInputReaction({ kind: 'streaming', on: true, tier: 2 });
@@ -688,6 +815,10 @@ if (!gotLock) {
               towerLen,
               towersAfterUnstack: snapUnstack.towers.length,
               streamingTriggered: snapStreamOn.actors.some(a => a.pose === 'write'),
+              walkEncounter,
+              dragonCodexSkinLoaded: Boolean(dragonSkin),
+              dragonHeadStepH: dragonSkin ? dragonSkin.headStepH : null,
+              dragonAttrSet: document.querySelector('[data-mascot-id="dragon"]')?.getAttribute('data-codex-skin') === '1',
               chromaToggled: snapChromaOn.chromaResonance.active !== prevChroma,
               canvasDraws: snapBlur.perf.canvasDraws
             };

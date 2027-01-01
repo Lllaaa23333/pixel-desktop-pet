@@ -27,11 +27,27 @@
     return;
   }
 
+  const origRender = parts.render;
   const origStageDom = parts.stageDom;
   const origStageLayout = parts.stageLayout;
+  const origStageRender = parts.stageRender;
   const origStageInteract = parts.stageInteract;
 
   const ZERO_HAB_LIGHT = Object.freeze({ lv: 0, dir: 0, tone: 'amber', dark: true, strength: 0 });
+
+  if (typeof origRender === 'function') {
+    parts.render = function adaptedRender(B, A) {
+      const R = origRender(B, A);
+      const origRenderPixelLayers = R.renderPixelLayers;
+      if (typeof origRenderPixelLayers === 'function') {
+        R.renderPixelLayers = function wrappedRenderPixelLayers(canvas, ...rest) {
+          if (canvas && canvas.__codexV2SkinActive) return;
+          return origRenderPixelLayers.call(this, canvas, ...rest);
+        };
+      }
+      return R;
+    };
+  }
 
   parts.stageDom = function adaptedStageDom(S, B, A, R, P) {
     origStageDom(S, B, A, R, P);
@@ -39,6 +55,17 @@
     // Expose internal stage context for desktop pet controller
     if (S.host) {
       S.host.__desktopPetStageInternal = S;
+    }
+
+    // Attach universal Codex V2 spritesheet skin manager
+    if (typeof root.__desktopPetCreateCodexV2Skin === 'function') {
+      S.__codexSkin = root.__desktopPetCreateCodexV2Skin(B, A);
+      const origMountStepH = S.sH;
+      S.sH = function adaptedMountStepH(hid, r = null) {
+        const skin = S.__codexSkin?.getActiveSkin(hid);
+        if (skin) return skin.headStepH;
+        return origMountStepH(hid, r);
+      };
     }
 
     // 1. Keep animations & theater running when window loses focus
@@ -322,8 +349,344 @@
     }
   };
 
+  if (typeof origStageRender === 'function') {
+    parts.stageRender = function adaptedStageRender(S, B, A, R, P) {
+      origStageRender(S, B, A, R, P);
+      const origRenderAll = S.rAFm;
+      const IDLE_TO_WALK = new Set(['polish', 'eat', 'letter', 'plant', 'butterfly', 'stretch', 'spinHop']);
+      let dragonPush = null; // { targetId, dir, until }
+      if (typeof S.sCl === 'function') {
+        const origStartClip = S.sCl;
+        S.sCl = function adaptedStartClip(actor, pose, durationMs, opts = {}) {
+          if (
+            actor &&
+            actor.id === 'dragon' &&
+            S.__codexSkin?.getActiveSkin('dragon') &&
+            (IDLE_TO_WALK.has(pose) || (pose === 'walk' && !opts._dragonDirected))
+          ) {
+            if (!actor.stackedOn && !actor.dragging && (actor.y || 0) === 0) {
+              // Always run toward a side where other pets actually exist
+              const buddies = S.mA().filter((m) => m && m !== actor && !m.dragging && !m.stackedOn);
+              const reachable = buddies.filter((m) => Math.abs(m.x - actor.x) > 20);
+              let dir = opts.patrolDir >= 0 ? 1 : -1;
+              let runMs = 3600;
+              if (reachable.length > 0) {
+                const targetBuddy = reachable[Math.floor(Math.random() * reachable.length)];
+                dir = targetBuddy.x > actor.x ? 1 : -1;
+                const dist = Math.abs(targetBuddy.x - actor.x);
+                runMs = Math.max(2400, Math.min(5500, Math.round((dist / 3.8) * 100) + 600));
+              } else if (buddies.length > 0) {
+                dir = buddies[0].x >= actor.x ? 1 : -1;
+              } else {
+                dir = Math.random() < 0.5 ? -1 : 1;
+              }
+              return origStartClip(actor, 'walk', runMs, { ...opts, patrolDir: dir, _dragonDirected: true });
+            }
+            if (IDLE_TO_WALK.has(pose)) {
+              return origStartClip(actor, 'wave', 1500, opts);
+            }
+          }
+          return origStartClip(actor, pose, durationMs, opts);
+        };
+      }
+      let lastDragonExtraStepTick = -1;
+      let dragonRoamTimer = 0;
+      const scheduleDragonRoam = (delayMs) => {
+        if (dragonRoamTimer) {
+          clearTimeout(dragonRoamTimer);
+          dragonRoamTimer = 0;
+        }
+        if (S.off) return;
+        const wait = Number.isFinite(delayMs) ? delayMs : 8000 + Math.round(Math.random() * 6000);
+        dragonRoamTimer = setTimeout(() => {
+          dragonRoamTimer = 0;
+          if (S.off) return;
+          const now = B.nowMs();
+          const d = S.ac?.dragon;
+          const canRoam = Boolean(
+            d &&
+              S.__codexSkin?.getActiveSkin('dragon') &&
+              !S.pk &&
+              !S.rm &&
+              !S.dz &&
+              !S.st &&
+              !d.dragging &&
+              !d.stackedOn &&
+              !d.leap &&
+              !d.ballisticActive &&
+              (d.y || 0) === 0 &&
+              !dragonPush &&
+              (!d.overridePose || now >= d.overrideUntil) &&
+              now >= (S.du || 0)
+          );
+          if (canRoam) {
+            S.sCl(d, 'walk', 3600);
+            S.rAFm(now);
+          }
+          scheduleDragonRoam();
+        }, wait);
+      };
+      scheduleDragonRoam(4500);
+      S.cln.push(() => {
+        if (dragonRoamTimer) {
+          clearTimeout(dragonRoamTimer);
+          dragonRoamTimer = 0;
+        }
+      });
+
+      const triggerDragonEncounter = (dragon, obstacle, dir, now) => {
+        const obsRoot = S.gTR(obstacle.id) || obstacle;
+        if (!obsRoot || obsRoot === dragon || obsRoot.dragging) return false;
+        const { lo, hi } = S.eB(false, 0, true);
+        const roomAhead = dir > 0 ? hi - obsRoot.x : obsRoot.x - lo;
+        const canPush = !obsRoot.stackedOn && roomAhead >= 64;
+        const canPerch = S.gTM(dragon.id).length === 1 && S.gTM(obsRoot.id).length < S.mTD();
+
+        let mode = null;
+        if (canPerch && canPush) mode = Math.random() < 0.5 ? 'perch' : 'push';
+        else if (canPerch) mode = 'perch';
+        else if (canPush) mode = 'push';
+        else return false;
+
+        if (mode === 'perch') {
+          dragonPush = null;
+          dragon._perchExitDir = dir;
+          dragon._perchExitAt = 0;
+          S.tOE(dragon.id, obsRoot.id, 'autoPerch');
+          return true;
+        }
+
+        // Mode: bulldoze / push the blocking pet forward along Dragon Girl's running direction
+        dragon._perchExitDir = 0;
+        dragon._perchExitAt = 0;
+        const pushMs = 1500;
+        S.sCl(dragon, 'walk', pushMs + 300, { patrolDir: dir, _dragonDirected: true });
+        S.sCl(obsRoot, 'wow', pushMs, { face: dir > 0 ? 'left' : 'right', sym: 'bang' });
+        dragonPush = { targetId: obsRoot.id, dir, until: now + pushMs };
+        S.ri('dragonPush', `${dragon.id}->${obsRoot.id}`, now);
+        return true;
+      };
+
+      const checkWalkingEncounters = (now) => {
+        if (S.off || S.rm || S.dz || S.sBs() || now < S.du) return;
+        const mains = S.mA();
+        const freeG = (e) => e && !e.dragging && !e.ballisticActive && !e.stackedOn && !e.leap && (e.y || 0) === 0;
+        const isWalk = (a) => S.rPs(a, now) === 'walk' && now < a.overrideUntil;
+        const dragonHasSkin = Boolean(S.__codexSkin?.getActiveSkin('dragon'));
+        for (let i = 0; i < mains.length; i++) {
+          const a = mains[i];
+          if (!freeG(a)) continue;
+          const aW = isWalk(a);
+          for (let j = i + 1; j < mains.length; j++) {
+            const b = mains[j];
+            if (!freeG(b)) continue;
+            const bW = isWalk(b);
+            if (!aW && !bW) continue;
+            // Skip re-triggering while Dragon Girl is actively pushing this exact target
+            if (dragonPush && ((a.id === 'dragon' && dragonPush.targetId === b.id) || (b.id === 'dragon' && dragonPush.targetId === a.id))) {
+              continue;
+            }
+            // Upstream enforceGroundSeparation keeps ground pets >= 50px apart,
+            // which prevented ecoTick's contactDist=46 from ever firing. Trigger cleanly at <= 55px.
+            const dx = b.x - a.x;
+            if (Math.abs(dx) > 55) continue;
+            const sign = dx >= 0 ? 1 : -1;
+            const dA = a.patrolDir >= 0 ? 1 : -1;
+            const dB = b.patrolDir >= 0 ? 1 : -1;
+
+            // Dedicated Dragon Girl encounter: 50% perch-then-hop-other-side, 50% push blocking pet
+            if (dragonHasSkin) {
+              if (a.id === 'dragon' && aW && dA * sign > 0) {
+                if (S.cTP(`mainPass:${a.id}:${b.id}`, now, 2800)) {
+                  if (triggerDragonEncounter(a, b, sign, now)) return;
+                }
+                continue;
+              }
+              if (b.id === 'dragon' && bW && dB * sign < 0) {
+                if (S.cTP(`mainPass:${a.id}:${b.id}`, now, 2800)) {
+                  if (triggerDragonEncounter(b, a, -sign, now)) return;
+                }
+                continue;
+              }
+            }
+
+            if (aW && bW && dA * sign > 0 && dB * sign < 0) {
+              if (S.cTP(`mainWalk:${a.id}:${b.id}`, now, 1800)) {
+                a.x = S.cAX(a.x - sign * 8);
+                b.x = S.cAX(b.x + sign * 8);
+                a.faceDir = sign > 0 ? 'right' : 'left';
+                b.faceDir = sign > 0 ? 'left' : 'right';
+                a.sym = 'bang';
+                b.sym = 'spark';
+                a.symUntil = b.symUntil = now + 900;
+                a.overridePose = b.overridePose = 'idle';
+                a.overrideUntil = b.overrideUntil = now + 450;
+                S.pSq(a, S.bSq('wow'));
+                S.pSq(b, S.bSq('tilt'));
+                S.lt(440, () => {
+                  if (S.off || S.sBs() || S.rm || S.dz) return;
+                  S.sCl(a, 'walk', 2400, { patrolDir: -sign });
+                  S.sCl(b, 'walk', 2400, { patrolDir: sign });
+                });
+                S.ri('bump', `${a.id}-${b.id}`, now);
+                return;
+              }
+            } else if (aW && !bW && dA * sign > 0) {
+              if (S.cTP(`mainPass:${a.id}:${b.id}`, now, 2200)) {
+                S.tOE(a.id, b.id);
+                return;
+              }
+            } else if (bW && !aW && dB * sign < 0) {
+              if (S.cTP(`mainPass:${a.id}:${b.id}`, now, 2200)) {
+                S.tOE(b.id, a.id);
+                return;
+              }
+            } else if (aW && bW && dA === dB) {
+              const rear = dA > 0 ? (a.x < b.x ? a : b) : (a.x > b.x ? a : b);
+              const front = rear === a ? b : a;
+              if (S.cTP(`mainPass:${a.id}:${b.id}`, now, 2200)) {
+                S.tOE(rear.id, front.id);
+                return;
+              }
+            }
+          }
+        }
+      };
+
+      if (typeof origRenderAll === 'function') {
+        S.rAFm = function adaptedRenderAll(now = B.nowMs()) {
+          if (S.__codexSkin) {
+            for (const a of S.mA()) {
+              if (!a?.canvas) continue;
+              const hasSkin = Boolean(S.__codexSkin.getActiveSkin(a.id));
+              if (a.canvas.__codexV2SkinActive !== hasSkin) {
+                a.canvas.__codexV2SkinActive = hasSkin;
+                a.__codexLastDrawKey = null;
+                if (!hasSkin) {
+                  a.el?.removeAttribute?.('data-codex-skin');
+                  a.canvas.width = Math.round(96 * S.dpr);
+                  a.canvas.height = Math.round(84 * S.dpr);
+                  if (a.lastRender) a.lastRender.poseKey = null;
+                }
+              }
+            }
+
+            const d = S.ac?.dragon;
+            const hasDragonSkin = Boolean(d && S.__codexSkin.getActiveSkin('dragon'));
+
+            // 1) Handle Dragon Girl perched on another pet's head -> hop down to the OTHER side after ~3.8s
+            if (hasDragonSkin && d._perchExitDir) {
+              if (d.dragging) {
+                d._perchExitDir = 0;
+                d._perchExitAt = 0;
+              } else if (d.stackedOn) {
+                if (!d._perchExitAt) {
+                  d._perchExitAt = now + 3800;
+                }
+                // Suppress upstream 07 hardcoded left-only dismount so our directional dismount controls exit
+                d.perchUntil = 0;
+                if (now >= d._perchExitAt) {
+                  const { lo, hi } = S.eB(false, 0, true);
+                  let exitDir = d._perchExitDir >= 0 ? 1 : -1;
+                  if ((exitDir > 0 && d.x > hi - 48) || (exitDir < 0 && d.x < lo + 48)) {
+                    exitDir = -exitDir;
+                  }
+                  const prevY = S.fY(d);
+                  d.stackedOn = null;
+                  d._perchExitDir = 0;
+                  d._perchExitAt = 0;
+                  S.rEn(d, { keepFly: true });
+                  d.y = prevY;
+                  S.sEB(d, exitDir * 3.4, -4.0, { noSnap: true });
+                }
+              } else if (!d.leap) {
+                d._perchExitDir = 0;
+                d._perchExitAt = 0;
+              }
+            }
+
+            // 2) Match Dragon Girl's brisk 8-frame running stride & execute active bulldoze-push
+            if (
+              hasDragonSkin &&
+              !S.rm &&
+              !d.dragging &&
+              !d.stackedOn &&
+              !d.leap &&
+              (d.y || 0) === 0 &&
+              S.rPs(d, now) === 'walk' &&
+              now < d.overrideUntil &&
+              lastDragonExtraStepTick !== S.t
+            ) {
+              lastDragonExtraStepTick = S.t;
+              const { lo, hi } = S.eB(false, 0, true);
+              const dir = d.patrolDir >= 0 ? 1 : -1;
+              if (dragonPush) {
+                const target = S.ac?.[dragonPush.targetId];
+                const validPush =
+                  now < dragonPush.until &&
+                  target &&
+                  !target.dragging &&
+                  !target.stackedOn &&
+                  !target.ballisticActive &&
+                  dir === dragonPush.dir;
+                if (!validPush) {
+                  dragonPush = null;
+                } else {
+                  const pushStep = 3.2;
+                  const targetNextX = target.x + dir * pushStep;
+                  if (targetNextX <= lo + 4 || targetNextX >= hi - 4) {
+                    target.x = Math.max(lo + 4, Math.min(hi - 4, targetNextX));
+                    d.x = Math.max(lo, Math.min(hi, target.x - dir * 50));
+                    d.patrolDir = -dir;
+                    dragonPush = null;
+                  } else {
+                    target.x = targetNextX;
+                    d.x = Math.max(lo, Math.min(hi, target.x - dir * 50));
+                    if (S.fDR?.(target.id)) S.sSk();
+                  }
+                }
+              } else {
+                const nextX = d.x + dir * 2.4;
+                if (nextX <= lo + 2) {
+                  d.x = lo + 2;
+                  d.patrolDir = 1;
+                } else if (nextX >= hi - 2) {
+                  d.x = hi - 2;
+                  d.patrolDir = -1;
+                } else {
+                  d.x = nextX;
+                }
+              }
+            } else if (dragonPush && (!hasDragonSkin || now >= dragonPush.until || d?.dragging || d?.stackedOn)) {
+              dragonPush = null;
+            }
+          }
+          origRenderAll(now);
+          checkWalkingEncounters(now);
+          if (S.__codexSkin && !S.vSl()) {
+            for (const a of S.mA()) {
+              if (a && S.__codexSkin.getActiveSkin(a.id)) {
+                S.__codexSkin.renderActor(a, S, now);
+              }
+            }
+          }
+        };
+      }
+    };
+  }
+
   parts.stageInteract = function adaptedStageInteract(S, B, A, R, P) {
     origStageInteract(S, B, A, R, P);
+
+    if (typeof S.hNt === 'function') {
+      const origHandleNotify = S.hNt;
+      S.hNt = function wrappedHandleNotify(event, payload) {
+        if (event === 'ripple' && payload && S.__codexSkin) {
+          S.__codexSkin.setGazeTarget(Number(payload.x), Number(payload.y), B.nowMs());
+        }
+        return origHandleNotify(event, payload);
+      };
+    }
 
     // Wrap toggleChromaResonance so desktop menu stays in sync if user unlocks via 4-tap easter egg
     if (typeof S.tCR === 'function') {

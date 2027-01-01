@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:;" />
   <title>像素桌面宠物</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -22,7 +22,8 @@
   <script src="../vendor/clawd-mascot/rig/08-stage-theater-and-physics.js"></script>
   <script src="../vendor/clawd-mascot/rig/09-stage-interaction-and-api.js"></script>
 
-  <!-- Desktop pet adapter: non-freeze blur, disable habitat prop/lights, unlock chroma cat -->
+  <!-- Desktop pet adapter & universal Codex V2 spritesheet skin engine -->
+  <script src="./codex-v2-skin.js"></script>
   <script src="./rig-adapter.js"></script>
 
   <!-- Rig entry -->

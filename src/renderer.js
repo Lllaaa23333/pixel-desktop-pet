@@ -47,6 +47,7 @@
   let isPaused = false;
   let manualDoze = false;
   let inputSenseEnabled = true;
+  let currentDragonSkinUrl = null;
   let currentlyIgnoring = true;
   let lastPointerX = -9999;
   let lastPointerY = -9999;
@@ -385,6 +386,14 @@
       case 'type':
         manualDoze = false;
         stage.onUserType('a');
+        if (S.__codexSkin?.getActiveSkin('dragon') && S.ac.dragon && !S.ac.dragon.dragging && !S.ac.dragon.stackedOn) {
+          const d = S.ac.dragon;
+          const now = performance.now();
+          if (!d.overridePose || d.overridePose === 'write' || now >= d.overrideUntil) {
+            S.sCl(d, 'write', 1400);
+            S.rAFm(now);
+          }
+        }
         break;
       case 'punct':
         manualDoze = false;
@@ -416,7 +425,14 @@
         break;
       case 'ripple':
         if (!manualDoze && !S.dz && Number.isFinite(Number(payload.x))) {
-          stage.notify('ripple', { x: Number(payload.x) });
+          const now = performance.now();
+          const anyWalking = S.mA().some((a) => a && a.overridePose === 'walk' && now < a.overrideUntil);
+          if (!anyWalking) {
+            stage.notify('ripple', {
+              x: Number(payload.x),
+              y: Number.isFinite(Number(payload.y)) ? Number(payload.y) : undefined,
+            });
+          }
         }
         break;
       case 'idle-doze':
@@ -451,6 +467,26 @@
           nextState.streaming = false;
         }
         stage.setState(nextState);
+        if (S && S.__codexSkin) {
+          const nextSkinUrl = typeof payload.dragonSkinUrl === 'string' && payload.dragonSkinUrl
+            ? payload.dragonSkinUrl
+            : null;
+          if (nextSkinUrl !== currentDragonSkinUrl) {
+            currentDragonSkinUrl = nextSkinUrl;
+            if (nextSkinUrl) {
+              S.__codexSkin.loadSkin('dragon', nextSkinUrl, () => {
+                if (!S.off) {
+                  S.sSk?.();
+                  S.rAFm?.();
+                }
+              });
+            } else {
+              S.__codexSkin.clearSkin('dragon');
+              S.sSk?.();
+              S.rAFm?.();
+            }
+          }
+        }
         if (isPaused) {
           stage.park(true);
           setIgnore(true);

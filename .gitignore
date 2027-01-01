@@ -1,5 +1,6 @@
 node_modules/
 .npmrc
+assets/custom-pets/
 *.log
 npm-debug.log*
 .DS_Store
